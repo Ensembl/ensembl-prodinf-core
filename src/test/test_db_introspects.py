@@ -11,10 +11,26 @@
 #   limitations under the License.
 
 import unittest
+from unittest.mock import patch
+
+from sqlalchemy import create_engine
+
 from ensembl.production.core.db_introspects import _apply_filters
+from ensembl.production.core.db_utils import list_databases
 
 
 class DBIntrospectsTest(unittest.TestCase):
+    def test_list_databases_without_filter(self):
+        engine = create_engine('sqlite://')
+        self.addCleanup(engine.dispose)
+        with engine.begin() as connection:
+            connection.exec_driver_sql("ATTACH DATABASE ':memory:' AS information_schema")
+            connection.exec_driver_sql("CREATE TABLE information_schema.schemata (schema_name TEXT)")
+            connection.exec_driver_sql("INSERT INTO information_schema.schemata VALUES ('species1_core')")
+
+        with patch('ensembl.production.core.db_utils.create_engine', return_value=engine):
+            self.assertEqual(list_databases('mysql://localhost:3306/', None), ['species1_core'])
+
     def test_apply_filters_no_filters(self):
         names_list = [
             'species1_core_105_1',

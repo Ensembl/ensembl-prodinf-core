@@ -14,12 +14,13 @@
 name = "ensembl-prodinf-core"
 description = "# Ensembl Production Shared libraries used across other production python packages"
 requires-python = ">= 3.10"
-version="3.0.0"
+dynamic = ["version"]
 readme = "README.md"
 authors = [
     {name = "Ensembl", email = "ensembl-production@ebi.ac.uk"},
 ]
-license = {text = "Apache License 2.0"}
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 keywords = [
     "ensembl",
     "production",
@@ -30,7 +31,6 @@ classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Operating System :: POSIX",
     "Operating System :: Unix",
     "Programming Language :: Python",
@@ -38,31 +38,49 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Topic :: Utilities",
     "Topic :: System :: Distributed Computing",
 ]
+dependencies = [
+    "deprecation",
+    # The connection manager targets Elasticsearch 6 and uses its SSL client API.
+    "elasticsearch>=6.8,<7",
+    "kombu>=5; python_version < '3.12'",
+    "kombu>=5.3.3; python_version >= '3.12'",
+    "PyYAML",
+    "requests",
+    "SQLAlchemy>2",
+    # Retry.allowed_methods was added in 1.26. Elasticsearch 6 needs HTTPResponse.getheaders(),
+    # which was removed in 2.6.0 and restored in 2.6.1.
+    "urllib3>=1.26,!=2.6.0",
+]
+
+[project.optional-dependencies]
+mysql = ["mysqlclient"]
+test = ["coverage", "pytest"]
 
 [project.urls]
 Homepage = "https://www.ensembl.org"
 Repository = "https://github.com/Ensembl/ensembl-prodinf-core"
 Issues = "https://github.com/Ensembl/ensembl-prodinf-core/issues"
 
-#[project.scripts]
-#core-scripts = ""
-
 [tool.setuptools]
 package-dir = {"" = "src"}
 
+[tool.setuptools.dynamic]
+version = {file = "VERSION"}
+
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["ensembl*"]
+
+[tool.setuptools.package-data]
+"ensembl.production.core" = ["templates/*/*.html"]
 
 [build-system]
 build-backend = "setuptools.build_meta"
-requires = [
-    "setuptools",
-    "setuptools-scm",
-    "wheel",
-]
+requires = ["setuptools>=77"]
 
 [tool.black]
 line-length = 110

@@ -10,12 +10,21 @@
 #    See the License for the specific language governing permissions and
 #    limitations under the License.
 import unittest
+from unittest.mock import patch
+
+from urllib3.response import HTTPResponse
 
 from ensembl.production.core.es import ElasticsearchConnectionManager
 
 
 # TODO ADD more test with proper config in gitlab
 class EsTest(unittest.TestCase):
+    def test_es_successful_ping(self):
+        response = HTTPResponse(body=b"{}", status=200)
+        with patch("urllib3.HTTPConnectionPool.urlopen", return_value=response):
+            with ElasticsearchConnectionManager(host="localhost", port=9200) as elastic:
+                self.assertTrue(elastic.client.ping())
+
     def test_es_exception(self):
         with self.assertRaises(RuntimeError) as expected:
             with ElasticsearchConnectionManager(host="http://unknown",

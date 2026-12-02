@@ -1,4 +1,1 @@
-include LICENSE
-include NOTICE
 include VERSION
-include requirements.txt

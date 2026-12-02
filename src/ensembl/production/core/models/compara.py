@@ -11,10 +11,10 @@
 #    limitations under the License.
 
 from sqlalchemy import create_engine, Column, Integer, String
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
-Base = declarative_base()
+class Base(DeclarativeBase):
+    pass
 
 __all__ = ['ComparaInstance', 'check_grch37', 'get_release_compara']
 

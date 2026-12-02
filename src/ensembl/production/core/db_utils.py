@@ -37,13 +37,7 @@ def list_databases(db_uri, query):
       query : optional regular expression to filter databases e.g. .*_core_.*
     """
     valid_uri = validate_mysql_url(db_uri)
-    engine = create_engine(valid_uri)
-    if(query == None):
-        s = text("select schema_name from information_schema.schemata")
-    else:
-        s = text("select schema_name from information_schema.schemata where schema_name rlike :q")
-    with engine.connect() as con:
-        return [str(r[0]) for r in con.execute(s, q=query).fetchall()]
+    return _query_databases(valid_uri, query)
 
 
 def get_database_sizes(db_uri, query, dir_name):
@@ -71,13 +65,18 @@ def get_databases_list(server_uri, query):
     if server_uri.startswith('mysql') is False:
         raise ValueError('list_databases can only work with MySQL databases')
 
+    return _query_databases(server_uri, query)
+
+
+def _query_databases(server_uri, query):
     engine = create_engine(server_uri)
-    if query is None:
-        s = text("select schema_name from information_schema.schemata")
-    else:
-        s = text("select schema_name from information_schema.schemata where schema_name rlike :q")
+    sql = "select schema_name from information_schema.schemata"
+    params = {}
+    if query is not None:
+        sql += " where schema_name rlike :q"
+        params["q"] = query
     with engine.connect() as con:
-        return [str(r[0]) for r in con.execute(s, {"q": query}).fetchall()]
+        return [str(name) for name in con.scalars(text(sql), params)]
 
 
 def get_db_type(db_uri):

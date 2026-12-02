@@ -11,13 +11,13 @@
 #    limitations under the License.
 
 
+from contextlib import contextmanager
 import datetime
 import logging
 
 from sqlalchemy import create_engine, Column, Integer, String, DateTime, ForeignKey, Enum
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, relationship
+from sqlalchemy.orm import DeclarativeBase, sessionmaker, relationship
 
 logging.basicConfig()
 
@@ -29,7 +29,8 @@ def lazy_load(obj):
     [getattr(obj, method) for method in dir(obj) if callable(getattr(obj, method))]
 
 
-Base = declarative_base()
+class Base(DeclarativeBase):
+    pass
 
 
 class LockEnum(Enum):
@@ -126,9 +127,9 @@ class ResourceLocker:
           timeout - (optional) time in seconds to keep connections to database open. Defaults to 3600s
         """
         self.url = url
-        engine = create_engine(url, pool_recycle=timeout, echo=False)
-        Base.metadata.create_all(engine)
-        Session.configure(bind=engine)
+        self._engine = create_engine(url, pool_recycle=timeout, echo=False)
+        Base.metadata.create_all(self._engine)
+        Session.configure(bind=self._engine)
 
     def get_client(self, name, session=None):
         """Get or create a client with the given name"""
@@ -140,7 +141,7 @@ class ResourceLocker:
 
     def get_client_by_id(self, client_id):
         """Get client with the specified ID"""
-        session = Session()
+        session = Session(bind=self._engine)
         try:
             return session.query(Client).filter_by(client_id=client_id).first()
         finally:
@@ -148,44 +149,38 @@ class ResourceLocker:
 
     def get_resource_by_id(self, resource_id):
         """Get resource with the specified ID"""
-        session = Session()
+        session = Session(bind=self._engine)
         try:
             return session.query(Resource).filter_by(resource_id=resource_id).first()
         finally:
             session.close()
 
-    def _get_object(self, obj_type, **kwargs):
+    def _get_object(self, obj_type, session=None, **kwargs):
         """Fetch or create a basic object from the database.
         If the object is not present, create it.
         If it has already been created, return it.
         If a duplicate exists, retry the method.
         """
-        has_session = 'session' in kwargs
-        session = kwargs.pop('session', Session())
-        if session == None:
-            has_session = False
-            session = Session()
+        if session is None:
+            with Session(bind=self._engine) as session:
+                return self._get_object(obj_type, session, **kwargs)
+
+        query = session.query(obj_type).filter_by(**kwargs)
+        obj = query.first()
+        if obj is not None:
+            return obj
+
+        obj = obj_type(**kwargs)
+        session.add(obj)
         try:
-            obj = session.query(obj_type).filter_by(**kwargs).first()
-            if obj:
-                return obj
-            else:
-                obj = obj_type(**kwargs)
-                self._lock_db(session)
-                session.add(obj)
-                session.commit()
-                self._unlock_db(session)
-                # lazily load attrs so they can be accessed in a detached object
-                lazy_load(obj)
-                return obj
+            session.commit()
         except IntegrityError:
-            # duplicate entry, so try again to fetch with a fresh session
-            kwargs['session'] = session
-            return self._get_object(obj_type, **kwargs)
-        finally:
-            if has_session == False:
-                logging.debug("Closing session")
-                session.close()
+            session.rollback()
+            obj = query.first()
+            if obj is None:
+                raise
+        lazy_load(obj)
+        return obj
 
     def get_locks(self, **kwargs):
         """Fetch current locks from the database
@@ -196,7 +191,7 @@ class ResourceLocker:
         Returns:
           List of ResourceLock objects
         """
-        session = Session()
+        session = Session(bind=self._engine)
         try:
             q = session.query(ResourceLock)
             resource = kwargs.get('resource_uri')
@@ -222,7 +217,7 @@ class ResourceLocker:
         Returns:
           ResourceLock
         """
-        session = Session()
+        session = Session(bind=self._engine)
         try:
             lock = session.query(ResourceLock).filter_by(resource_lock_id=lock_id).first()
             lazy_load(lock)
@@ -243,40 +238,28 @@ class ResourceLocker:
           ValueException if lock type not read or write
         """
         logging.info("Locking {} for {} for {}".format(client_name, resource_uri, lock_type))
-        session = Session()
-        client = self.get_client(client_name, session)
-        resource = self.get_resource(resource_uri, session)
-        try:
-            self._lock_db(session)
-            if (lock_type == 'read'):
+        with self._locked_session() as session:
+            client = self.get_client(client_name, session)
+            resource = self.get_resource(resource_uri, session)
+            locks = session.query(ResourceLock).filter_by(resource=resource)
+            if lock_type == 'read':
                 # can only create if no write locks found on resource
-                n_locks = session.query(ResourceLock).filter_by(resource=resource, lock_type='write').count()
-                if (n_locks > 0):
+                n_locks = locks.filter_by(lock_type='write').count()
+                if n_locks:
                     raise LockException(
                         "Write lock found on {} - cannot lock for reading {}".format(str(n_locks), resource_uri))
-                else:
-                    lock = ResourceLock(resource=resource, client=client, lock_type=lock_type)
-                    session.add(lock)
-                    session.commit()
-                    lazy_load(lock)
-                    return lock
-            elif (lock_type == 'write'):
+            elif lock_type == 'write':
                 # can only create if no other locks found on resource
-                n_locks = session.query(ResourceLock).filter_by(resource=resource).count()
-                if (n_locks > 0):
+                n_locks = locks.count()
+                if n_locks:
                     raise LockException("{} lock(s) found on {}".format(str(n_locks), resource_uri))
-                else:
-                    lock = ResourceLock(resource=resource, client=client, lock_type=lock_type)
-                    session.add(lock)
-                    session.commit()
-                    lazy_load(lock)
-                    return lock
             else:
                 raise ValueError("Unsupported lock_type: {}".format(str(lock_type)))
-            self._unlock_db(session)
-        finally:
-            session.close()
-        return
+            lock = ResourceLock(resource=resource, client=client, lock_type=lock_type)
+            session.add(lock)
+            session.commit()
+            lazy_load(lock)
+            return lock
 
     def unlock(self, lock):
         """Release the specified lock
@@ -287,27 +270,21 @@ class ResourceLocker:
         Raises:
           ValueError if lock not found
         """
-        session = Session()
-        if (type(lock) is int):
-            lock = session.query(ResourceLock).filter_by(resource_lock_id=lock).first()
-            if lock == None:
-                raise ValueError("No lock found for ID " + str(lock))
-        try:
+        with self._locked_session() as session:
+            if type(lock) is int:
+                lock = session.get(ResourceLock, lock)
+                if lock is None:
+                    raise ValueError("No lock found for ID " + str(lock))
             logging.info("Deleting lock " + str(lock))
-            self._lock_db(session)
             session.delete(lock)
             session.commit()
-            self._unlock_db(session)
-        finally:
-            session.close()
-        return
 
     def get_clients(self):
         """Return all current clients
         Returns:
            List of Client objects
         """
-        session = Session()
+        session = Session(bind=self._engine)
         try:
             clients = session.query(Client).all()
             for client in clients:
@@ -326,31 +303,25 @@ class ResourceLocker:
         Raises:
           ValueError if lock not found
         """
-        session = Session()
-        if (type(client) is int):
-            client = session.query(Client).filter_by(client_id=client).first()
-            if client == None:
-                raise ValueError("No client found for ID ")
-        if (type(client) is str):
-            client = session.query(Client).filter_by(name=client).first()
-            if client == None:
-                raise ValueError("No client found for name")
-        try:
+        with self._locked_session() as session:
+            if type(client) is int:
+                client = session.get(Client, client)
+                if client is None:
+                    raise ValueError("No client found for ID ")
+            if type(client) is str:
+                client = session.query(Client).filter_by(name=client).first()
+                if client is None:
+                    raise ValueError("No client found for name")
             logging.info("Deleting client " + str(client))
-            self._lock_db(session)
             session.delete(client)
             session.commit()
-            self._unlock_db(session)
-        finally:
-            session.close()
-        return
 
     def get_resources(self):
         """Return all current resources
         Returns:
            List of Resource objects
         """
-        session = Session()
+        session = Session(bind=self._engine)
         try:
             resources = session.query(Resource).all()
             for resource in resources:
@@ -369,31 +340,37 @@ class ResourceLocker:
         Raises:
           ValueError if lock not found
         """
-        session = Session()
-        if (type(resource) is int):
-            resource = session.query(Resource).filter_by(resource_id=resource).first()
-            if resource == None:
-                raise ValueError("No client found for ID ")
-        if (type(resource) is str):
-            resource = session.query(Resource).filter_by(uri=resource).first()
-            if resource == None:
-                raise ValueError("No client found for name")
-        try:
+        with self._locked_session() as session:
+            if type(resource) is int:
+                resource = session.get(Resource, resource)
+                if resource is None:
+                    raise ValueError("No client found for ID ")
+            if type(resource) is str:
+                resource = session.query(Resource).filter_by(uri=resource).first()
+                if resource is None:
+                    raise ValueError("No client found for name")
             logging.info("Deleting resource " + str(resource))
-            self._lock_db(session)
             session.delete(resource)
             session.commit()
-            self._unlock_db(session)
-        finally:
-            session.close()
-        return
 
-    def _lock_db(self, session):
-        """Utility to obtain a lock over the MySQL tables to ensure no race condition"""
-        if (self.url.startswith('mysql')):
-            session.execute('lock table client write, resource write, resource_lock write')
-
-    def _unlock_db(self, session):
-        """Utility to obtain release a lock over the MySQL tables"""
-        if (self.url.startswith('mysql')):
-            session.execute('unlock tables')
+    @contextmanager
+    def _locked_session(self):
+        # MySQL table locks belong to the connection and survive a commit or rollback.
+        with self._engine.connect() as connection:
+            session = Session(bind=connection)
+            tables_locked = False
+            try:
+                if connection.dialect.name == 'mysql':
+                    session.connection().exec_driver_sql(
+                        'LOCK TABLES client WRITE, resource WRITE, resource_lock WRITE'
+                    )
+                    tables_locked = True
+                yield session
+            finally:
+                try:
+                    session.close()
+                    if tables_locked and not connection.invalidated:
+                        connection.exec_driver_sql('UNLOCK TABLES')
+                except BaseException:
+                    connection.invalidate()
+                    raise

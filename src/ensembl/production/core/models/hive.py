@@ -17,14 +17,14 @@ import re
 import time
 from sqlalchemy import create_engine, Column, Integer, String, ForeignKey, func, and_
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.declarative import declarative_base
-from sqlalchemy.orm import sessionmaker, relationship, joinedload
+from sqlalchemy.orm import DeclarativeBase, sessionmaker, relationship, joinedload
 
 from ensembl.production.core.perl_utils import dict_to_perl_string, perl_string_to_python
 
 __all__ = ['Result', 'LogMessage', 'Job', 'HiveInstance', 'Analysis']
 
-Base = declarative_base()
+class Base(DeclarativeBase):
+    pass
 
 logger = logging.getLogger(__name__)
 
