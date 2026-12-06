@@ -50,7 +50,7 @@ dependencies = [
     "kombu>=5.3.3; python_version >= '3.12'",
     "PyYAML",
     "requests",
-    "SQLAlchemy>2",
+    "SQLAlchemy>=2.0,<3",
     # Retry.allowed_methods was added in 1.26. Elasticsearch 6 needs HTTPResponse.getheaders(),
     # which was removed in 2.6.0 and restored in 2.6.1.
     "urllib3>=1.26,!=2.6.0",

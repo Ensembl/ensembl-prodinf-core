@@ -1,5 +1,6 @@
 ENSEMBL PRODUCTION INFRASTRUCTURE CORE PACKAGE 
  =============================================
+[![CI](https://github.com/Ensembl/ensembl-prodinf-core/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Ensembl/ensembl-prodinf-core/actions/workflows/ci.yml)
 ![Coverage Status](https://coveralls.io/repos/github/Ensembl/ensembl-prodinf-core/badge.svg?branch=main)
 
 Contain shared libraries used across other production team manages python packages
