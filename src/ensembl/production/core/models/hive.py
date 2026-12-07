@@ -15,13 +15,13 @@ import logging
 import re
 
 import time
-from sqlalchemy import create_engine, Column, Integer, String, ForeignKey, func, and_
+from sqlalchemy import create_engine, Column, Integer, BigInteger, String, Enum, ForeignKey, func, and_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, sessionmaker, relationship, joinedload
 
 from ensembl.production.core.perl_utils import dict_to_perl_string, perl_string_to_python
 
-__all__ = ['Result', 'LogMessage', 'Job', 'HiveInstance', 'Analysis']
+__all__ = ['Result', 'LogMessage', 'Job', 'HiveInstance', 'Analysis', 'Progress']
 
 class Base(DeclarativeBase):
     pass
@@ -61,6 +61,27 @@ class Beekeeper(Base):
     def __repr__(self):
         return "<Beekeeper(beekeeper_id='%s', cause_of_death='%s')>" % (
             self.beekeeper_id, self.cause_of_death)
+
+
+class Progress(Base):
+    """Read-only mapping of the eHive ``progress`` view (per-analysis job counts by status)."""
+    __tablename__ = 'progress'
+
+    analysis_name_and_id = Column(String(268), primary_key=True)
+    resource_class = Column(String(255), primary_key=True)
+    status = Column(Enum(
+        'SEMAPHORED', 'READY', 'CLAIMED', 'COMPILATION', 'PRE_CLEANUP',
+        'FETCH_INPUT', 'RUN', 'WRITE_OUTPUT', 'POST_HEALTHCHECK', 'POST_CLEANUP',
+        'DONE', 'FAILED', 'PASSED_ON',
+        name='status_enum'
+    ), primary_key=True)
+    retry_count = Column(Integer, primary_key=True)
+    cnt = Column(BigInteger, nullable=False, default=0)
+    example_job_id = Column(Integer, nullable=True)
+
+    def __repr__(self):
+        return (f"<Progress(analysis_name_and_id={self.analysis_name_and_id}, resource_class={self.resource_class}, "
+                f"status={self.status}, retry_count={self.retry_count}, cnt={self.cnt}, example_job_id={self.example_job_id})>")
 
 
 class Result(Base):
